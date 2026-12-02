@@ -152,3 +152,117 @@ def test_rapporto(tmp_path):
     scrivi_rapporto(tmp_path / "r.txt", _frasi((0, 2), (2, 4)), esiti, pos)
     r = (tmp_path / "r.txt").read_text(encoding="utf-8")
     assert "90%" in r and "accelerata" in r and "#2" not in r
+
+
+# ---------- frasi complete ----------
+
+
+def test_unisci_pezzi_in_frasi():
+    from lamiavoce.frasi import unisci_in_frasi
+
+    pezzi = [
+        {"start": 0.0, "end": 2.0, "text": "Perché tutti hanno peccato"},
+        {"start": 2.1, "end": 4.0, "text": "e sono privi della gloria di Dio."},
+        {"start": 4.2, "end": 5.0, "text": "Amen?"},
+        {"start": 8.0, "end": 9.0, "text": "Allora"},  # pausa lunga prima: frase nuova
+        {"start": 11.0, "end": 12.0, "text": "andiamo avanti"},  # pausa lunga: frase nuova
+    ]
+    frasi = unisci_in_frasi(pezzi)
+    assert [f["text"] for f in frasi] == [
+        "Perché tutti hanno peccato e sono privi della gloria di Dio.",
+        "Amen?",
+        "Allora",
+        "andiamo avanti",
+    ]
+    assert frasi[0]["start"] == 0.0 and frasi[0]["end"] == 4.0
+
+
+def test_frasi_non_troppo_lunghe():
+    from lamiavoce.frasi import DURATA_MAX, unisci_in_frasi
+
+    pezzi = [{"start": i * 3.0, "end": i * 3.0 + 2.9, "text": "parola"} for i in range(10)]
+    frasi = unisci_in_frasi(pezzi)
+    assert len(frasi) > 1
+    assert all(f["end"] - f["start"] <= DURATA_MAX for f in frasi)
+
+
+# ---------- sottotitoli divisi ----------
+
+
+def test_sottotitolo_lungo_diviso_in_blocchi_da_2_righe():
+    from lamiavoce.sottotitoli import CARATTERI_RIGA, dividi_sottotitolo
+
+    testo = "Porque todos pecaron y están destituidos de la gloria de Dios, siendo justificados gratuitamente por su gracia mediante la redención que es en Cristo Jesús."
+    blocchi = dividi_sottotitolo(10.0, 20.0, testo)
+    assert len(blocchi) == 2
+    assert blocchi[0][0] == 10.0 and abs(blocchi[-1][1] - 20.0) < 0.01
+    for _, _, b in blocchi:
+        righe = b.split("\n")
+        assert len(righe) <= 2 and all(len(r) <= CARATTERI_RIGA for r in righe)
+    assert " ".join(b.replace("\n", " ") for _, _, b in blocchi) == testo
+    assert dividi_sottotitolo(0, 1, "Hola") == [(0, 1, "Hola")]
+
+
+# ---------- revisione di Claude (finta) ----------
+
+
+def test_revisione_claude_applica_correzioni_e_dubbi():
+    from lamiavoce.revisione import prepara_testo, rivedi
+
+    frasi = [
+        {"start": 0, "end": 3, "it": "Tutti hanno peccato", "text": "Todos pecaron", "glossario": [], "avvisi": []},
+        {"start": 3, "end": 5, "it": "Voi lo sapete", "text": "Vosotros lo sabéis", "glossario": [], "avvisi": []},
+        {"start": 5, "end": 7, "it": "Gesù è tornato", "text": "Jesús volvió", "glossario": [], "avvisi": []},
+    ]
+    visto = {}
+
+    def chiedi(fr, lingua, g):
+        visto["testo"] = prepara_testo(fr)
+        return {
+            "correzioni": [
+                {"n": 2, "testo": "Ustedes lo saben", "motivo": "ustedes"},
+                {"n": 9, "testo": "fuori", "motivo": "numero inesistente"},
+                {"n": 1, "testo": "carecen de la gloria de Dios", "motivo": "prova glossario"},
+            ],
+            "dubbi": [{"n": 3, "domanda": "è venuto o è tornato?"}],
+        }
+
+    nuove, n, risposta = rivedi(frasi, "es", Glossario.carica("es"), chiedi)
+    assert "#2 [2.0s]" in visto["testo"] and "IT: Voi lo sapete" in visto["testo"]
+    assert n == 2
+    assert nuove[1]["text"] == "Ustedes lo saben" and nuove[1]["deepl"] == "Vosotros lo sabéis"
+    assert "destituidos" in nuove[0]["text"]  # il glossario vince anche sul testo di Claude
+    assert any("dubbio di Claude" in a for a in nuove[2]["avvisi"])
+    assert frasi[1]["text"] == "Vosotros lo sabéis"  # l'originale non viene toccato
+    assert risposta["dubbi"]
+
+
+def test_istruzioni_usano_la_bibbia_del_glossario():
+    from lamiavoce.revisione import istruzioni
+
+    assert "Reina-Valera 1960" in istruzioni("es", Glossario.carica("es"))
+    assert "non ancora scelta" in istruzioni("en", Glossario.carica("en"))
+
+
+# ---------- video finale con sfondo ----------
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="serve ffmpeg")
+def test_video_finale_con_sfondo_e_sottotitoli(tmp_path):
+    import subprocess
+
+    from lamiavoce.sottotitoli import video_finale
+
+    video = tmp_path / "v.mp4"
+    subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=320x240:d=2",
+         "-f", "lavfi", "-i", "sine=f=200:d=2", "-shortest", "-c:v", "libx264", "-c:a", "aac", str(video)],
+        check=True,
+    )
+    sr = 24000
+    t = np.arange(2 * sr) / sr
+    voce = scrivi_wav(tmp_path / "voce.wav", 0.2 * np.sin(2 * np.pi * 300 * t), sr)
+    sfondo = scrivi_wav(tmp_path / "sfondo.wav", 0.05 * np.sin(2 * np.pi * 100 * t), sr)
+    srt = scrivi_srt([(0, 1.5, "Hola a todos")], tmp_path / "s.srt")
+    out = video_finale(video, voce, srt, tmp_path / "out.mp4", sfondo)
+    assert out.exists() and out.stat().st_size > 0

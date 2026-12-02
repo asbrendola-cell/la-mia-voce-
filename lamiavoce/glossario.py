@@ -23,6 +23,7 @@ class Glossario:
     sostituzioni: list[dict] = field(default_factory=list)
     segnala: list[dict] = field(default_factory=list)
     note: list[str] = field(default_factory=list)
+    bibbia: str = ""
 
     @classmethod
     def carica(cls, lingua: str, cartella: Path = CARTELLA_GLOSSARI) -> "Glossario":
@@ -35,6 +36,7 @@ class Glossario:
             dati.get("sostituzioni", []),
             dati.get("segnala", []),
             dati.get("note", []),
+            dati.get("bibbia_di_riferimento", ""),
         )
 
     def applica(self, testo: str) -> tuple[str, list[str]]:

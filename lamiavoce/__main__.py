@@ -60,33 +60,63 @@ def cmd_doppia(args) -> None:
     if not voce_rif.exists():
         sys.exit(f"Riferimento voce non trovato: {voce_rif} (crealo con 'prepara-voce')")
 
-    lavoro = Path(args.cartella or (video.parent / f"lavoro_{video.stem}"))
+    nome = video.stem + (f"_primi_{args.minuti:g}min" if args.minuti else "")
+    lavoro = Path(args.cartella or (video.parent / f"lavoro_{nome}"))
     lavoro.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
 
-    # Passo 1: audio a 16 kHz per Whisper
+    # Prova veloce: solo i primi N minuti del video
+    if args.minuti:
+        from .audio import ffmpeg
+
+        corto = lavoro / f"{video.stem}_primi_{args.minuti:g}min.mp4"
+        if not corto.exists():
+            log(f"Prova: taglio i primi {args.minuti:g} minuti")
+            ffmpeg("-i", str(video), "-t", str(args.minuti * 60), "-c:v", "libx264", "-crf", "18", "-c:a", "aac", str(corto))
+        video = corto
+
+    # Passo 1: audio a 16 kHz per Whisper (dalla voce pulita, se si separa lo sfondo)
     audio16 = lavoro / "audio16.wav"
-    if not audio16.exists():
+    sfondo = None
+    if args.separa_sfondo:
+        from .sfondo import separa
+
+        audio44 = lavoro / "audio_originale.wav"
+        if not audio44.exists():
+            log("Passo 1: estraggo l'audio")
+            from .audio import ffmpeg
+
+            ffmpeg("-i", str(video), "-vn", "-ac", "2", "-ar", "44100", str(audio44))
+        log("Passo 1b: separo la voce di Walter da musica e ambiente (Demucs)")
+        voce_pulita, sfondo = separa(audio44, lavoro)
+        if not audio16.exists():
+            estrai_audio(voce_pulita, audio16, 16000)
+    elif not audio16.exists():
         log("Passo 1: estraggo l'audio")
         estrai_audio(video, audio16, 16000)
 
-    # Passo 2: trascrizione italiana
+    # Passo 2: trascrizione italiana, poi i pezzi di Whisper diventano frasi complete
     it_json = lavoro / "trascrizione_it.json"
     if it_json.exists():
         frasi_it = json.loads(it_json.read_text(encoding="utf-8"))
     else:
-        log("Passo 2: trascrivo in italiano con Whisper large-v3")
-        frasi_it = trascrivi_file(audio16, it_json, "it", args.whisper)
+        from .frasi import unisci_in_frasi
+
+        log(f"Passo 2: trascrivo in italiano con Whisper {args.whisper}")
+        pezzi = trascrivi_file(audio16, lavoro / "trascrizione_it_pezzi.json", "it", args.whisper)
+        frasi_it = unisci_in_frasi(pezzi)
+        it_json.write_text(json.dumps(frasi_it, ensure_ascii=False, indent=1), encoding="utf-8")
+        log(f"  {len(pezzi)} pezzi di Whisper riuniti in frasi complete")
     log(f"  {len(frasi_it)} frasi in italiano")
 
     for lingua in args.lingua:
-        doppia_lingua(video, voce_rif, lavoro, frasi_it, lingua, args, Glossario.carica(lingua))
+        doppia_lingua(video, voce_rif, lavoro, frasi_it, lingua, args, Glossario.carica(lingua), sfondo)
 
     log(f"Finito in {(time.time() - t0) / 60:.1f} minuti. Risultati in {lavoro}")
 
 
-def doppia_lingua(video, voce_rif, lavoro, frasi_it, lingua, args, glossario) -> None:
-    from .audio import durata
+def doppia_lingua(video, voce_rif, lavoro, frasi_it, lingua, args, glossario, sfondo=None) -> None:
+    from .audio import durata, leggi_wav, ricampiona
     from .montaggio import calcola_posizioni, monta
     from .sottotitoli import scrivi_srt, video_finale
     from .traduci import salva, scrivi_revisione, traduci_frasi
@@ -101,6 +131,17 @@ def doppia_lingua(video, voce_rif, lavoro, frasi_it, lingua, args, glossario) ->
         log(f"[{lingua}] Passo 3: traduco con DeepL frase per frase")
         frasi = traduci_frasi(frasi_it, lingua, glossario)
         salva(frasi, tr_json)
+
+    # Passo 3b: revisione di Claude con tutta la predica come contesto (una volta sola)
+    rev_json = lavoro / f"revisione_claude_{lingua}.json"
+    if args.revisione_claude and not rev_json.exists():
+        from .revisione import rivedi
+
+        log(f"[{lingua}] Passo 3b: revisione della traduzione con Claude (tutta la predica)")
+        frasi, n_corr, risposta = rivedi(frasi, lingua, glossario)
+        rev_json.write_text(json.dumps(risposta, ensure_ascii=False, indent=1), encoding="utf-8")
+        salva(frasi, tr_json)
+        log(f"[{lingua}]   Claude ha corretto {n_corr} frasi e ha {len(risposta.get('dubbi', []))} dubbi")
     n = scrivi_revisione(frasi, lavoro / f"da_rivedere_{lingua}.txt")
     log(f"[{lingua}]   {n} frasi da rileggere: vedi da_rivedere_{lingua}.txt")
 
@@ -113,19 +154,26 @@ def doppia_lingua(video, voce_rif, lavoro, frasi_it, lingua, args, glossario) ->
         return
 
     # Passo 4: voce clonata con controllo Whisper
-    from .voce import ConvertitoreVoce, Voce
+    from .voce import ConvertitoreVoce, Voce, VoceQwen
 
-    cartella_tts = lavoro / f"voce_{lingua}"
+    suffisso = "" if args.motore == "chatterbox" else f"_{args.motore}"
+    cartella_tts = lavoro / f"voce_{lingua}{suffisso}"
     cartella_tts.mkdir(exist_ok=True)
     ascolta = lambda audio: " ".join(s["text"] for s in trascrivi_array(audio, lingua, args.whisper))
-    esiti_file = lavoro / f"controllo_voce_{lingua}.json"
+    esiti_file = lavoro / f"controllo_voce_{lingua}{suffisso}.json"
     esiti = json.loads(esiti_file.read_text(encoding="utf-8")) if esiti_file.exists() else {}
     voce = None
     for i, f in enumerate(frasi):
         out = cartella_tts / f"{i:04d}.wav"
         if out.exists() and str(i) in esiti:
             continue
-        voce = voce or Voce(voce_rif, lingua)
+        if voce is None:
+            if args.motore == "qwen":
+                a, sr = leggi_wav(voce_rif)
+                testo_rif = " ".join(s["text"] for s in trascrivi_array(ricampiona(a, sr, 16000), "it", args.whisper))
+                voce = VoceQwen(voce_rif, lingua, testo_rif)
+            else:
+                voce = Voce(voce_rif, lingua)
         log(f"[{lingua}] Passo 4: frase {i + 1}/{len(frasi)}")
         e = voce.frase_controllata(i, f["text"], out, ascolta)
         esiti[str(i)] = {"seed": e.seed, "punteggio": round(e.punteggio, 3), "sentito": e.sentito}
@@ -135,7 +183,7 @@ def doppia_lingua(video, voce_rif, lavoro, frasi_it, lingua, args, glossario) ->
     # Passo 5: convertitore di voce
     file_frasi = [cartella_tts / f"{i:04d}.wav" for i in range(len(frasi))]
     if not args.senza_convertitore:
-        cartella_vc = lavoro / f"voce_{lingua}_vc"
+        cartella_vc = lavoro / f"voce_{lingua}{suffisso}_vc"
         cartella_vc.mkdir(exist_ok=True)
         vc = None
         nuovi = []
@@ -153,9 +201,9 @@ def doppia_lingua(video, voce_rif, lavoro, frasi_it, lingua, args, glossario) ->
     durate = [durata(p) for p in file_frasi]
     tot = durata_video(video)
     posizioni = calcola_posizioni(frasi, durate, tot)
-    cartella_mont = lavoro / f"montaggio_{lingua}"
+    cartella_mont = lavoro / f"montaggio_{lingua}{suffisso}"
     cartella_mont.mkdir(exist_ok=True)
-    voce_finale = monta(file_frasi, posizioni, tot, lavoro / f"voce_{lingua}.wav", cartella_mont)
+    voce_finale = monta(file_frasi, posizioni, tot, lavoro / f"voce_{lingua}{suffisso}.wav", cartella_mont)
 
     # Passo 7: sottotitoli sui tempi della voce doppiata, e video finale
     srt = scrivi_srt(
@@ -163,10 +211,14 @@ def doppia_lingua(video, voce_rif, lavoro, frasi_it, lingua, args, glossario) ->
     )
     log(f"[{lingua}] Passo 7: video finale")
     finale = video_finale(
-        video, voce_finale, None if args.sottotitoli_separati else srt, lavoro / f"{video.stem}_{lingua}.mp4"
+        video,
+        voce_finale,
+        None if args.sottotitoli_separati else srt,
+        lavoro / f"{video.stem}_{lingua}{suffisso}.mp4",
+        sfondo,
     )
 
-    scrivi_rapporto(lavoro / f"rapporto_{lingua}.txt", frasi, esiti, posizioni)
+    scrivi_rapporto(lavoro / f"rapporto_{lingua}{suffisso}.txt", frasi, esiti, posizioni)
     log(f"[{lingua}] Pronto: {finale}")
 
 
@@ -211,6 +263,10 @@ def main(argv: list[str] | None = None) -> None:
     d.add_argument("--ferma-dopo-traduzione", action="store_true", help="si ferma per la revisione del testo")
     d.add_argument("--senza-convertitore", action="store_true", help="salta Chatterbox VC")
     d.add_argument("--sottotitoli-separati", action="store_true", help="non imprime i sottotitoli nel video")
+    d.add_argument("--revisione-claude", action="store_true", help="Claude rivede la traduzione con tutta la predica")
+    d.add_argument("--separa-sfondo", action="store_true", help="tiene musica e ambiente originali (Demucs)")
+    d.add_argument("--motore", choices=["chatterbox", "qwen"], default="chatterbox", help="motore della voce")
+    d.add_argument("--minuti", type=float, help="prova veloce: doppia solo i primi N minuti")
     d.set_defaults(func=cmd_doppia)
 
     args = p.parse_args(argv)

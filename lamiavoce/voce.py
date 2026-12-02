@@ -85,6 +85,48 @@ class Voce:
         return migliore
 
 
+class VoceQwen(Voce):
+    """Motore alternativo: Qwen3-TTS Base 1.7B (Alibaba, licenza Apache 2.0).
+
+    Clona la voce da pochi secondi e parla anche spagnolo e inglese. Vuole anche il
+    testo detto nel riferimento (`testo_riferimento`): lo ricava Whisper.
+    Da confrontare a orecchio con Chatterbox sulle stesse frasi (`--motore qwen`).
+    """
+
+    MODELLO = "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
+    LINGUE = {"es": "Spanish", "en": "English", "it": "Italian"}
+
+    def __init__(self, riferimento: Path, lingua: str, testo_riferimento: str):
+        import torch
+        from qwen_tts import Qwen3TTSModel
+
+        self.torch = torch
+        self.device = "cuda:0" if torch.cuda.is_available() else "cpu"
+        opzioni = {"device_map": self.device}
+        if self.device != "cpu":
+            opzioni["dtype"] = torch.bfloat16
+            try:
+                import flash_attn  # noqa: F401
+
+                opzioni["attn_implementation"] = "flash_attention_2"
+            except ImportError:
+                pass
+        self.modello = Qwen3TTSModel.from_pretrained(self.MODELLO, **opzioni)
+        self.riferimento = str(riferimento)
+        self.testo_riferimento = testo_riferimento
+        self.lingua = lingua
+
+    def genera(self, testo: str, seed: int) -> tuple[np.ndarray, int]:
+        self.torch.manual_seed(seed)
+        wavs, sr = self.modello.generate_voice_clone(
+            text=testo,
+            language=self.LINGUE[self.lingua],
+            ref_audio=self.riferimento,
+            ref_text=self.testo_riferimento,
+        )
+        return np.asarray(wavs[0], dtype=np.float32).reshape(-1), sr
+
+
 class ConvertitoreVoce:
     """Chatterbox VC: avvicina il timbro della frase generata a quello di Walter."""
 

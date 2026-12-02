@@ -5,4 +5,4 @@ Flusso: video -> audio -> trascrizione (Whisper) -> traduzione (DeepL + glossari
 (Chatterbox VC) -> montaggio a tempo -> video con sottotitoli (ffmpeg).
 """
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
