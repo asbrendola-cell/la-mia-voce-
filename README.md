@@ -6,19 +6,21 @@ Programma per **doppiare in spagnolo e inglese, con sottotitoli**, i video pubbl
 
 | Passo | Strumento | Cosa fa |
 | --- | --- | --- |
-| 1 | ffmpeg | estrae l'audio dal video |
-| 2 | Whisper large-v3 (faster-whisper) | trascrive l'italiano con i tempi di ogni frase |
+| 1 | ffmpeg (+ Demucs, licenza MIT) | estrae l'audio; con `--separa-sfondo` separa la voce di Walter da musica e ambiente |
+| 2 | Whisper large-v3 (faster-whisper) | trascrive l'italiano e riunisce i pezzi in frasi complete |
 | 3 | DeepL + glossario biblico | traduce frase per frase e corregge i versetti noti |
-| 4 | Chatterbox Multilingual (licenza MIT) | rifà ogni frase con la voce di Walter; Whisper la riascolta e tiene la versione giusta |
+| 3b | Claude (`--revisione-claude`) | rilegge la traduzione con tutta la predica come contesto: senso, versetti, "tu/ustedes", lunghezza |
+| 4 | Chatterbox Multilingual (licenza MIT) o Qwen3-TTS (Apache 2.0, `--motore qwen`) | rifà ogni frase con la voce di Walter; Whisper la riascolta e tiene la versione giusta |
 | 5 | Chatterbox VC | avvicina ancora il timbro a quello di Walter |
 | 6 | ffmpeg | rimette le frasi a tempo (accelerazione massima 1,1x) |
-| 7 | ffmpeg | crea il video finale con voce nuova e sottotitoli |
+| 7 | ffmpeg | crea il video finale con voce nuova, sfondo originale e sottotitoli (al massimo 2 righe da 42 caratteri) |
 
 ## Cosa serve
 
 1. Un computer con **scheda video NVIDIA** (per esempio una RTX 4090 noleggiata su RunPod). Funziona anche senza, ma è lentissimo: un video di 2 ore richiederebbe circa 12 ore.
 2. Python 3.11 o più recente e **ffmpeg**.
 3. Una **chiave DeepL** (account DeepL API).
+4. Per `--revisione-claude`: una **chiave API di Anthropic** (variabile `ANTHROPIC_API_KEY`). Costo stimato: circa 1-2 $ per lingua per una predica di 2 ore (va misurato).
 
 ## Installazione (una volta sola)
 
@@ -88,6 +90,27 @@ Se il programma si interrompe, rilancia lo stesso comando: riparte da dove era a
 | `--senza-convertitore` | salta il passo 5 (più veloce, voce un po' meno simile) |
 | `--sottotitoli-separati` | non imprime i sottotitoli nel video: restano nel file `.srt` |
 | `--cartella` | sceglie la cartella di lavoro |
+| `--revisione-claude` | Claude rivede la traduzione leggendo tutta la predica (consigliato) |
+| `--separa-sfondo` | tiene musica, canti e ambiente originali sotto la voce nuova (consigliato) |
+| `--motore qwen` | usa Qwen3-TTS al posto di Chatterbox, per confrontarli a orecchio |
+| `--minuti 3` | prova veloce: doppia solo i primi 3 minuti |
+
+### Prova consigliata per il primo video "perfetto"
+
+1. Prova di 3 minuti con tutti i miglioramenti, con le due voci:
+   ```bash
+   python -m lamiavoce doppia predica.mp4 --voce voce_walter.wav --lingua es --minuti 3 --separa-sfondo --revisione-claude --ferma-dopo-traduzione
+   ```
+2. Leggi `da_rivedere_es.txt` (correzioni e dubbi di Claude), correggi `traduzione_es.json` se serve.
+3. Genera la voce con Chatterbox, poi con Qwen (stessa cartella, file separati `_qwen`):
+   ```bash
+   python -m lamiavoce doppia predica.mp4 --voce voce_walter.wav --lingua es --minuti 3 --separa-sfondo
+   python -m lamiavoce doppia predica.mp4 --voce voce_walter.wav --lingua es --minuti 3 --separa-sfondo --motore qwen
+   ```
+4. Ascolta i due video accanto alla versione di Rask e scegli il motore.
+5. Lancia il video intero con il motore scelto (senza `--minuti`).
+
+Qwen3-TTS va installato in un ambiente Python separato (`pip install -U qwen-tts`), perché chiede versioni di librerie diverse da Chatterbox.
 
 ## Cosa trovi nella cartella di lavoro
 

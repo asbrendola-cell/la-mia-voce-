@@ -4,7 +4,14 @@
 chatterbox-tts==0.1.7
 faster-whisper>=1.1
 deepl>=2.0
+# Revisione della traduzione con Claude (--revisione-claude)
+anthropic
+# Separazione voce/sfondo (--separa-sfondo), licenza MIT
+demucs
 numpy
 # Il watermark "perth" di Chatterbox usa pkg_resources, che non c'è più da setuptools 81.
 setuptools<81
 pytest
+# Motore voce alternativo (--motore qwen), licenza Apache 2.0: installarlo in un ambiente
+# separato, perché chiede versioni di transformers diverse da Chatterbox:
+#   pip install -U qwen-tts
