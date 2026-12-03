@@ -15,3 +15,5 @@ pytest
 # Motore voce alternativo (--motore qwen), licenza Apache 2.0: installarlo in un ambiente
 # separato, perché chiede versioni di transformers diverse da Chatterbox:
 #   pip install -U qwen-tts
+# Motore --motore elevenlabs (chiamate all'API)
+requests

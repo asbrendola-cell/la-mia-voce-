@@ -154,7 +154,7 @@ def doppia_lingua(video, voce_rif, lavoro, frasi_it, lingua, args, glossario, sf
         return
 
     # Passo 4: voce clonata con controllo Whisper
-    from .voce import ConvertitoreVoce, Voce, VoceQwen
+    from .voce import ConvertitoreVoce, Voce, VoceElevenLabs, VoceQwen
 
     suffisso = "" if args.motore == "chatterbox" else f"_{args.motore}"
     cartella_tts = lavoro / f"voce_{lingua}{suffisso}"
@@ -168,7 +168,9 @@ def doppia_lingua(video, voce_rif, lavoro, frasi_it, lingua, args, glossario, sf
         if out.exists() and str(i) in esiti:
             continue
         if voce is None:
-            if args.motore == "qwen":
+            if args.motore == "elevenlabs":
+                voce = VoceElevenLabs(lingua)
+            elif args.motore == "qwen":
                 a, sr = leggi_wav(voce_rif)
                 testo_rif = " ".join(s["text"] for s in trascrivi_array(ricampiona(a, sr, 16000), "it", args.whisper))
                 voce = VoceQwen(voce_rif, lingua, testo_rif)
@@ -182,7 +184,8 @@ def doppia_lingua(video, voce_rif, lavoro, frasi_it, lingua, args, glossario, sf
 
     # Passo 5: convertitore di voce
     file_frasi = [cartella_tts / f"{i:04d}.wav" for i in range(len(frasi))]
-    if not args.senza_convertitore:
+    # Con ElevenLabs la voce è già quella clonata: il convertitore Chatterbox la peggiorerebbe.
+    if not args.senza_convertitore and args.motore != "elevenlabs":
         cartella_vc = lavoro / f"voce_{lingua}{suffisso}_vc"
         cartella_vc.mkdir(exist_ok=True)
         vc = None
@@ -265,7 +268,7 @@ def main(argv: list[str] | None = None) -> None:
     d.add_argument("--sottotitoli-separati", action="store_true", help="non imprime i sottotitoli nel video")
     d.add_argument("--revisione-claude", action="store_true", help="Claude rivede la traduzione con tutta la predica")
     d.add_argument("--separa-sfondo", action="store_true", help="tiene musica e ambiente originali (Demucs)")
-    d.add_argument("--motore", choices=["chatterbox", "qwen"], default="chatterbox", help="motore della voce")
+    d.add_argument("--motore", choices=["chatterbox", "qwen", "elevenlabs"], default="chatterbox", help="motore della voce")
     d.add_argument("--minuti", type=float, help="prova veloce: doppia solo i primi N minuti")
     d.set_defaults(func=cmd_doppia)
 
