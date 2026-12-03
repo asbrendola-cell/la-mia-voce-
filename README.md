@@ -93,6 +93,7 @@ Se il programma si interrompe, rilancia lo stesso comando: riparte da dove era a
 | `--revisione-claude` | Claude rivede la traduzione leggendo tutta la predica (consigliato) |
 | `--separa-sfondo` | tiene musica, canti e ambiente originali sotto la voce nuova (consigliato) |
 | `--motore qwen` | usa Qwen3-TTS al posto di Chatterbox, per confrontarli a orecchio |
+| `--motore elevenlabs` | usa la voce di Walter clonata su ElevenLabs (a pagamento, circa 0,08 $ al minuto di parlato); il resto della pipeline resta nostro |
 | `--minuti 3` | prova veloce: doppia solo i primi 3 minuti |
 
 ### Prova consigliata per il primo video "perfetto"
@@ -107,10 +108,25 @@ Se il programma si interrompe, rilancia lo stesso comando: riparte da dove era a
    python -m lamiavoce doppia predica.mp4 --voce voce_walter.wav --lingua es --minuti 3 --separa-sfondo
    python -m lamiavoce doppia predica.mp4 --voce voce_walter.wav --lingua es --minuti 3 --separa-sfondo --motore qwen
    ```
-4. Ascolta i due video accanto alla versione di Rask e scegli il motore.
+   Terza voce, a pagamento (serve la chiave ElevenLabs, vedi sotto):
+   ```bash
+   python -m lamiavoce doppia predica.mp4 --voce voce_walter.wav --lingua es --minuti 3 --separa-sfondo --motore elevenlabs
+   ```
+4. Ascolta i tre video accanto alla versione di Rask e scegli il motore.
 5. Lancia il video intero con il motore scelto (senza `--minuti`).
 
 Qwen3-TTS va installato in un ambiente Python separato (`pip install -U qwen-tts`), perché chiede versioni di librerie diverse da Chatterbox.
+
+Nota: dall'agosto 2026 Chatterbox è "retired research" (il codice resta pubblico, licenza MIT, ma senza aggiornamenti). Per questo vale la pena confrontarlo con Qwen3-TTS ed ElevenLabs.
+
+### Voce ElevenLabs (`--motore elevenlabs`)
+
+1. Crea un account su elevenlabs.io (piano Creator o superiore per la clonazione professionale).
+2. Clona la voce di Walter: Voices > Add voice. La clonazione professionale chiede che Walter verifichi la sua voce: serve il suo consenso.
+3. Copia l'id della voce e una chiave API nel file `.env` (`ELEVENLABS_VOICE_ID`, `ELEVENLABS_API_KEY`).
+4. Se lavori nel cloud di Claude, aggiungi `api.elevenlabs.io` ai siti permessi dell'ambiente.
+
+Con questo motore il convertitore di voce (passo 5) viene saltato da solo.
 
 ## Cosa trovi nella cartella di lavoro
 

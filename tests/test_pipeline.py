@@ -266,3 +266,28 @@ def test_video_finale_con_sfondo_e_sottotitoli(tmp_path):
     srt = scrivi_srt([(0, 1.5, "Hola a todos")], tmp_path / "s.srt")
     out = video_finale(video, voce, srt, tmp_path / "out.mp4", sfondo)
     assert out.exists() and out.stat().st_size > 0
+
+
+# ---------- motore ElevenLabs (senza rete) ----------
+
+
+def test_elevenlabs_richiesta_e_pcm():
+    from lamiavoce.voce import VoceElevenLabs, pcm16_a_float
+
+    v = VoceElevenLabs("es", chiave="k", voce_id="walter123")
+    url, intestazioni, corpo = v.richiesta("Hola hermanos", 11)
+    assert url == "https://api.elevenlabs.io/v1/text-to-speech/walter123?output_format=pcm_24000"
+    assert intestazioni["xi-api-key"] == "k"
+    assert corpo["language_code"] == "es" and corpo["seed"] == 11
+    assert corpo["model_id"] == "eleven_multilingual_v2"
+    audio = pcm16_a_float(np.array([0, 16384, -32768], dtype="<i2").tobytes())
+    assert audio.tolist() == [0.0, 0.5, -1.0]
+
+
+def test_elevenlabs_senza_chiave_si_ferma(monkeypatch):
+    from lamiavoce.voce import VoceElevenLabs
+
+    monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
+    monkeypatch.delenv("ELEVENLABS_VOICE_ID", raising=False)
+    with pytest.raises(SystemExit):
+        VoceElevenLabs("en")
